@@ -68,9 +68,13 @@ public:
 
         // Moments are taken about the centre of gravity. Values match iris_full.scn after the
         // mass-model fix (20 kg, explicit part masses): CG from the part masses (confirmed in sim
-        // with thrust pulses), inertia = Stonefish's principal inertia incl. hull added inertia.
+        // with thrust pulses). Inertia is the BODY-frame diagonal (Ixx, Iyy, Izz) incl. hull added
+        // inertia. Not the triple iris_mass_properties prints as "principal inertia": that one
+        // is sorted and expressed in Stonefish's principal frame, which for Iris is rolled 90 deg
+        // (T_CG2O rpy ~ (1.57, 0, -0.07)), so its y and z are swapped w.r.t. the body.
+        // Rotated back: diag ~ (0.232, 1.215, 0.881), small Ixz ~ 0.046 ignored.
         const auto cg = declare_parameter("cg", std::vector<double>{-0.032, 0.0, -0.020});
-        const auto inertia = declare_parameter("inertia", std::vector<double>{0.23, 0.88, 1.22});
+        const auto inertia = declare_parameter("inertia", std::vector<double>{0.23, 1.21, 0.88});
         I_ = Eigen::Vector3d(inertia[0], inertia[1], inertia[2]);
 
         // Allocation matrix (rows: Fx Fy Fz Mx My Mz), column i = [d_i ; (r_i - cg) x d_i]
@@ -94,7 +98,7 @@ public:
             std::chrono::milliseconds(100),
             std::bind(&ThrustSetpointsPublisher::watchdog, this));
 
-        RCLCPP_INFO(get_logger(), "Inertia = (%.1f, %.1f, %.1f), thruster limits: %.1f N fwd / %.1f N rev",
+        RCLCPP_INFO(get_logger(), "Inertia = (%.2f, %.2f, %.2f), thruster limits: %.1f N fwd / %.1f N rev",
             I_(0), I_(1), I_(2), thrust_fwd_, thrust_rev_);
     }
 

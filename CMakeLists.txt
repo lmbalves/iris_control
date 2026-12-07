@@ -22,26 +22,28 @@ find_package(Eigen3 REQUIRED)
 
 include_directories(include)
 
-# Acoustic pilot node
+# Guidance and control shared by both acoustic pilots
+add_library(pilot_base STATIC
+  src/pilot_base.cpp
+)
+target_link_libraries(pilot_base PUBLIC
+  rclcpp::rclcpp
+  ${geometry_msgs_TARGETS}
+  ${sensor_msgs_TARGETS}
+  tf2::tf2
+  ${stonefish_ros2_TARGETS}
+)
+target_include_directories(pilot_base PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+)
+
+# Acoustic pilot node (tag from the USBL)
 add_executable(acoustic_pilot
   src/acoustic_pilot.cpp
 )
 target_link_libraries(acoustic_pilot
-  rclcpp::rclcpp
-  ${std_msgs_TARGETS}
-  ${geometry_msgs_TARGETS}
-  ${nav_msgs_TARGETS}
-  tf2_ros::tf2_ros
-  tf2_geometry_msgs::tf2_geometry_msgs
-  ${sensor_msgs_TARGETS}
+  pilot_base
   ${visualization_msgs_TARGETS}
-  tf2::tf2
-  ${stonefish_ros2_TARGETS}
-)
-target_include_directories(acoustic_pilot PUBLIC
-  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-  $<INSTALL_INTERFACE:include>
-  ${EIGEN3_INCLUDE_DIR}
 )
 
 # Range-only tag estimator node
@@ -63,21 +65,12 @@ target_include_directories(tag_range_estimator PUBLIC
   ${EIGEN3_INCLUDE_DIR}
 )
 
-# Acoustic pilot driven by the estimator
+# Acoustic pilot driven by the estimator (tag from /iris/tag_rel)
 add_executable(estimated_acoustic_pilot
   src/estimated_acoustic_pilot.cpp
 )
 target_link_libraries(estimated_acoustic_pilot
-  rclcpp::rclcpp
-  ${std_msgs_TARGETS}
-  ${geometry_msgs_TARGETS}
-  ${sensor_msgs_TARGETS}
-  tf2::tf2
-  ${stonefish_ros2_TARGETS}
-)
-target_include_directories(estimated_acoustic_pilot PUBLIC
-  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-  $<INSTALL_INTERFACE:include>
+  pilot_base
 )
 
 # Thrust setpoints publisher node
