@@ -7,6 +7,8 @@ Parameters
                                 ~5.5 h at 10 Hz, ~6 MB)
   save_file                     .npz written on exit and every save_period ('' = never)
   save_period    [s, wall]      periodic save interval (default 60, 0 = only on exit)
+  plot                          show the windows (default true). With no display, or with
+                                plot:=false, it only records and saves - useful headless.
 """
 
 import os
@@ -16,7 +18,9 @@ from collections import deque
 
 import matplotlib
 if 'MPLBACKEND' not in os.environ:
-    matplotlib.use('TkAgg')   # must be chosen before pyplot is imported
+    # No DISPLAY/WAYLAND_DISPLAY means headless: TkAgg would raise on import.
+    _headless = not (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY'))
+    matplotlib.use('Agg' if _headless else 'TkAgg')   # before pyplot is imported
 import matplotlib.pyplot as plt
 from matplotlib.animation import FuncAnimation
 import numpy as np
@@ -43,6 +47,11 @@ class PathPlotter(Node):
         self.create_subscription(Odometry, '/iris/dynamics/odometry', self.odometry_callback, 10)
         if self.save_file and save_period > 0:
             self.create_timer(save_period, self.save_data)
+
+        self.plot = self.declare_parameter('plot', True).value and matplotlib.get_backend() != 'Agg'
+        if not self.plot:
+            self.get_logger().info('plot=false: recording and saving only')
+            return
 
         self.fig_xy, self.ax_xy = plt.subplots()
         self.ax_xy.set_xlabel('X (N) [m]')
@@ -102,13 +111,14 @@ def main(args=None):
     # thread rclpy's handler never ends the program. This one runs on the next animation
     # tick, shuts ROS down, and update_plot() then closes the windows.
     rclpy.init(args=args, signal_handler_options=SignalHandlerOptions.NO)
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        signal.signal(sig, lambda *_: rclpy.try_shutdown())
+    # With windows open, Tk owns the main thread and rclpy's own handler never runs, so
+    # shut ROS down here and let update_plot() close the figures. Headless there is no Tk
+    # loop, so a flag is enough and avoids shutting down mid-spin.
+    stop = threading.Event()
     plotter = PathPlotter()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, lambda *_: (rclpy.try_shutdown(), stop.set()))
 
-    # One animation refreshes both figures
-    ani = FuncAnimation(plotter.fig_xy, plotter.update_plot, interval=200,
-                        cache_frame_data=False)
 
     def spin():
         try:
@@ -119,9 +129,22 @@ def main(args=None):
     spin_thread = threading.Thread(target=spin, daemon=True)
     spin_thread.start()
     try:
-        plt.show()   # blocks until the windows are closed (by the user or a signal)
+        if plotter.plot:
+            # One animation refreshes both figures
+            ani = FuncAnimation(plotter.fig_xy, plotter.update_plot, interval=200,
+                                cache_frame_data=False)
+            # update_plot() closes the figures once ROS is shut down, which makes show()
+            # return; the signal handler above is what shuts ROS down.
+            plt.show()
+            del ani
+        else:
+            # Headless: no windows to close, so wait for the signal. Event.wait() yields
+            # to the signal handler; then shut down and let the spin thread finish.
+            while not stop.is_set():
+                stop.wait(0.2)
+            rclpy.try_shutdown()
+            spin_thread.join(timeout=2.0)
     finally:
-        del ani
         plotter.save_data()
         plotter.destroy_node()
         rclpy.try_shutdown()
