@@ -7,8 +7,10 @@
  *        so the pilot orbits that while pings accumulate.
  *
  * Depth handling: on a depth-flat loiter the sign of dz is ambiguous (mirror solution), so a
- * "tag is below the sensor" prior is applied, but ONLY while the ping window has no vertical
- * spread. Once the vehicle has moved vertically dz is observable and the fit decides alone.
+ * "tag is below the sensor" prior is applied, but ONLY until the ping window has first had
+ * enough vertical spread. From then on dz is resolved and the fit decides. When the window goes
+ * depth-flat again (loitering at the tag depth) the last resolved depth is held by a weak prior,
+ * so neither the mirror solution nor the "below" prior can pull the vehicle down.
  * If the tag depth is known (tank floor, seabed), set `tag_depth` and the ambiguity is gone.
  */
 #include "rclcpp/rclcpp.hpp"
@@ -36,8 +38,9 @@ public:
         window_   = declare_parameter("window", 40);            // pings kept
         min_n_    = declare_parameter("min_pings", 12);
         conv_std_ = declare_parameter("converged_std", 0.3);    // horizontal 1-sigma [m]
-        min_dz_   = declare_parameter("min_dz", 0.5);           // "tag below sensor" floor, depth-flat window only [m]
+        min_dz_   = declare_parameter("min_dz", 0.5);           // "tag below sensor" floor, until dz is first resolved [m]
         depth_excitation_ = declare_parameter("depth_excitation", 1.0); // window depth spread needed to trust dz [m]
+        depth_hold_sigma_ = declare_parameter("depth_hold_sigma", 0.2); // 1-sigma of the resolved-depth prior on a flat window [m]
         tag_depth_ = declare_parameter("tag_depth", std::numeric_limits<double>::quiet_NaN()); // known tag depth, NED down [m]
         const auto usbl = declare_parameter("usbl_offset", std::vector<double>{0.0, 0.0, 0.5});
         const auto rpy  = declare_parameter("dvl_rpy", std::vector<double>{3.1416, 0.0, -0.785});
@@ -109,6 +112,9 @@ private:
     {
         if ((int)pings_.size() < min_n_) return;
         if (!have_est_) { initLinear(); have_est_ = true; }
+        const bool flat = depthSpread() < depth_excitation_;
+        const bool hold = flat && depth_resolved_;
+        const double w_z = (sigma_ * sigma_) / (depth_hold_sigma_ * depth_hold_sigma_);
         double lambda = 1e-3;
         Eigen::Matrix3d H = Eigen::Matrix3d::Zero();
         for (int it = 0; it < 15; ++it) {
@@ -120,16 +126,20 @@ private:
                 const V3 J = d / rho;
                 H += w * J * J.transpose(); g += w * J * res;
             }
+            if (hold) { H(2, 2) += w_z; g(2) += w_z * (p_.z() - z_resolved_); }
             const V3 dp = -(H + lambda * Eigen::Matrix3d::Identity()).ldlt().solve(g);
             p_ += dp;
             if (dp.norm() < 1e-4) break;
         }
 
-        // Depth: known tag depth wins; otherwise the "below the sensor" prior applies only
-        // while the window is depth-flat (mirror ambiguity). With vertical spread dz is observable.
+        // Depth: known tag depth wins; with vertical spread dz is observable, so remember it.
+        // The "below the sensor" prior only settles the mirror ambiguity before that.
         if (std::isfinite(tag_depth_)) {
             p_.z() = tag_depth_;
-        } else if (depthSpread() < depth_excitation_) {
+        } else if (!flat) {
+            z_resolved_ = p_.z();
+            depth_resolved_ = true;
+        } else if (!depth_resolved_) {
             const double zs = pings_.back().s.z();
             if (p_.z() < zs + min_dz_) p_.z() = zs + min_dz_;
         }
@@ -177,6 +187,7 @@ private:
     Eigen::Matrix3d cov_ = Eigen::Matrix3d::Identity() * 1e3;
     std::deque<Ping> pings_;
     bool have_imu_ = false, have_est_ = false, converged_ = false, origin_set_ = false;
+    bool depth_resolved_ = false; double z_resolved_ = 0.0, depth_hold_sigma_;
     double sigma_, conv_std_, min_dz_, depth_excitation_, tag_depth_; int window_, min_n_;
 };
 
