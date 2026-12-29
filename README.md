@@ -12,7 +12,7 @@ Files/Nodes
  - estimated_acoustic_pilot - same guidance and control law as acoustic_pilot, but consumes /iris/tag_rel  instead of the USBL, no internal dead reckoning, and holds still if tag_rel goes stale (tag_timeout).
  - acoustic_pilot.cpp - given the tag localization (heading estimation node TODO) will publish commands for speed and yaw through std_msgs::Twist following both a circular and a descendig path towards the tag and circle round the tag to a defined radius
  - thrust_setpoints_pub.cpp - subscribes std_msgs::Twist messages and publishes setpoints to the thrusters
- - plot_path.py - live plot of the path followed by the IRIS (XY track and depth). Keeps one sample per `sample_period` (0.1 s sim time) up to `max_points`, and writes `save_file` (robot_path_data.npz) every `save_period` s and on exit. Run with `ros2 run iris_control plot_path.py`.
+ - plot_path.py - live plot of the path followed by the IRIS (XY track and depth) and, once tag_range_estimator has converged, of the estimated tag (vehicle position + /iris/tag_rel); `tag_true` adds the true tag as a reference. Keeps one sample per `sample_period` (0.1 s sim time) up to `max_points`, and writes `save_file` (robot_path_data.npz) every `save_period` s and on exit. Run with `ros2 run iris_control plot_path.py`.
 
 The ROS 1 nodes (keyboard teleop `setpoints_mkII` / `setpoints_pub_iris2`, and `setpoints_visual_navigation`, which approaches lost fishing gear with a trained detector) are not ported. They live on the `ros1` branch, together with the catkin setup; unsupported.
 
